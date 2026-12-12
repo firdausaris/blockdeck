@@ -23,6 +23,7 @@ from pydantic import BaseModel
 
 SERVER_HOST = os.environ.get("SERVER_HOST", "bedrock")
 SERVER_PORT = int(os.environ.get("SERVER_PORT", "19132"))
+SERVER_IP = os.environ.get("SERVER_IP", "").strip()
 SERVER_CONTAINER = os.environ.get("SERVER_CONTAINER", "bedrock")
 UPDATER_CONTAINER = os.environ.get("UPDATER_CONTAINER", "bedrock-updater")
 MAP_CONTAINER = os.environ.get("MAP_CONTAINER", "bedrock-map")
@@ -110,7 +111,58 @@ def ping_server(host: str, port: int, timeout: float = 2.0):
         "players_max": num(5),
         "world": field(7),
         "gamemode": field(8),
+        "transport": "raknet",
     }
+
+
+# --- Bedrock 1.26.70+ (NetherNet) liveness ---
+# Newer servers listen on TCP SERVER_PORT for an HTTP signaling handshake and
+# ignore the RakNet ping above, so "accepts a TCP connection" is the liveness
+# signal; the details the ping used to report come from server.properties and
+# the server log instead.
+
+
+def tcp_alive(host: str, port: int, timeout: float = 2.0) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def server_properties() -> dict[str, str]:
+    props = {}
+    try:
+        for line in (SERVER_DIR / "server.properties").read_text().splitlines():
+            key, sep, value = line.partition("=")
+            if sep and not key.lstrip().startswith("#"):
+                props[key.strip()] = value.strip()
+    except OSError:
+        pass
+    return props
+
+
+def probe_server(players_online: int):
+    """RakNet ping first (older servers, live counts), then TCP (NetherNet)."""
+    hosts = [SERVER_HOST] + ([SERVER_IP] if SERVER_IP and SERVER_IP != SERVER_HOST else [])
+    for host in hosts:
+        info = ping_server(host, SERVER_PORT)
+        if info:
+            return info
+    for host in hosts:
+        if tcp_alive(host, SERVER_PORT):
+            props = server_properties()
+            max_players = props.get("max-players", "")
+            return {
+                "motd": props.get("server-name", ""),
+                "version": installed_version() or "",
+                "players_online": players_online,
+                "players_max": int(max_players) if max_players.isdigit() else None,
+                "world": props.get("level-name", ""),
+                "gamemode": props.get("gamemode", ""),
+                "transport": "nethernet",
+            }
+    return None
 
 
 # --- Player names and activity events from the server log ---
@@ -410,14 +462,15 @@ def status():
         container = client.containers.get(SERVER_CONTAINER)
         state = container.status
         started_at = container.attrs["State"].get("StartedAt")
+        health = (container.attrs["State"].get("Health") or {}).get("Status")
     except docker.errors.NotFound:
-        container, state, started_at = None, "not created", None
+        container, state, started_at, health = None, "not created", None, None
 
-    ping = ping_server(SERVER_HOST, SERVER_PORT) if state == "running" else None
     players, events = parse_log(container) if state == "running" else ([], [])
+    ping = probe_server(len(players)) if state == "running" else None
 
     return {
-        "container": {"state": state, "started_at": started_at},
+        "container": {"state": state, "started_at": started_at, "health": health},
         "ping": ping,
         "players": players,
         "events": events,

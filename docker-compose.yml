@@ -43,6 +43,24 @@ services:
       SERVER_IP: "${SERVER_IP:-}"
     volumes:
       - ./data:/data
+    # Bedrock 1.26.70+ uses the NetherNet/WebRTC transport: the server
+    # listens on TCP SERVER_PORT for an HTTP signaling handshake and no
+    # longer answers the RakNet UDP ping the image's built-in healthcheck
+    # (mc-monitor status-bedrock) relies on — so the container showed
+    # "unhealthy" while the server was fine. Accept either: a TCP connect
+    # (new versions, on localhost or SERVER_IP if signaling is bound to it)
+    # or the RakNet ping (older versions).
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          bash -c 'exec 3<>/dev/tcp/127.0.0.1/${SERVER_PORT:-19132}' 2>/dev/null
+          || bash -c 'exec 3<>/dev/tcp/${SERVER_IP:-127.0.0.1}/${SERVER_PORT:-19132}' 2>/dev/null
+          || mc-monitor status-bedrock --host 127.0.0.1 --port ${SERVER_PORT:-19132}
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 2m
 
   backup:
     image: kaiede/minecraft-bedrock-backup
@@ -95,6 +113,9 @@ services:
       TZ: "${TZ:-UTC}"
       SERVER_HOST: "host.docker.internal"
       SERVER_PORT: "${SERVER_PORT:-19132}"
+      # Fallback probe address if the server's signaling listener is bound
+      # to the LAN IP only
+      SERVER_IP: "${SERVER_IP:-}"
       DASH_USERNAME: "${DASH_USERNAME:-admin}"
       DASH_PASSWORD: "${DASH_PASSWORD:-}"
     # data and backup-config are writable: the dashboard manages worlds

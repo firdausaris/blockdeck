@@ -40,7 +40,7 @@ On first run, bootstrap asks whether to **create a new world** (name +
 optional seed) or **import an existing one** (`.mcworld`, `.zip`, or a
 world folder).
 
-The server listens on UDP **19132**. All gameplay settings live in `.env` —
+The server listens on port **19132**. Bedrock 1.26.70 and later use the NetherNet/WebRTC transport — **TCP 19132** for the signaling handshake plus **UDP 19132** for gameplay (older versions: UDP only) — so open both if a firewall is in front of the server. All gameplay settings live in `.env` —
 edit and run `docker compose up -d` to apply.
 
 ## Connecting

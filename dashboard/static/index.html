@@ -342,9 +342,13 @@ async function refresh() {
   }
   const up = st.container.state === 'running' && st.ping;
   $('dot').className = 'dot ' + (up ? 'up' : 'down');
+  const health = st.container.health;
   $('sub').textContent = (up
     ? `${st.ping.motd} — online`
     : `server ${st.container.state}`)
+    + (health ? (health === 'healthy' ? '  · ✓ healthy'
+                : health === 'starting' ? '  · health check starting'
+                : `  · ⚠ ${health}`) : '')
     + (st.auth ? '' : '  ⚠ no dashboard password set (DASH_PASSWORD in .env)');
 
   $('playercount').textContent = st.ping
